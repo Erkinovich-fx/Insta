@@ -93,6 +93,9 @@ IG_FATAL_ERRORS = (LoginRequired, PleaseWaitFewMinutes, RateLimitError,
 
 # --- AI XIZMATLARI (bir nechta, avtomatik almashinadi) ---
 def _parse_keys(raw):
+    """"k1,k2" ham, "k1", "k2" (qo'shtirnoqlar alohida) ham qabul qilinadi."""
+    if isinstance(raw, (list, tuple)):
+        raw = ",".join(str(x) for x in raw if x)
     keys = []
     for k in (raw or "").split(","):
         k = k.strip().strip('"').strip("'").strip()
@@ -125,8 +128,10 @@ AI_PROVIDERS = [
         "models": ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"],
         "include": lambda m: "gemini" in m and "flash" in m and not any(
             x in m for x in ("image", "tts", "audio", "live", "embedding", "thinking", "exp", "native", "computer")),
-        # Barqaror (preview emas) birinchi, keyin eng yangi versiya, bir versiya ichida lite -> flash
-        "rank": lambda m: ("preview" in m, -_version(m), "lite" not in m),
+        # Barqaror (preview emas) birinchi, keyin "lite" (tez, bepul limiti ko'p), keyin eng yangi versiya.
+        # Har bir modelning o'z limiti bor — bittasi tugasa keyingisiga o'tiladi.
+        "rank": lambda m: ("preview" in m, "lite" not in m, -_version(m)),
+        "max_models": 8,
         # Gemini'da max_tokens ichiga "o'ylash" tokenlari ham kiradi — cheklasak javob bo'sh qoladi
         "max_tokens": None,
     },
@@ -256,6 +261,12 @@ def _handle_error(p, key, model, res):
     elif "location is not supported" in low or "not available in your country" in low or "unsupported_country" in low:
         _set_cooldown((name, key, None), 6 * 3600)
         _warn_once(("region", name), f"[AI] ❌ {name} sizning mamlakatingizda ishlamaydi (VPN kerak). Boshqa xizmatlar ishlatiladi.")
+    elif "free tier is not available" in low or "set up billing" in low or "free_tier" in low:
+        _set_cooldown((name, key, None), 6 * 3600)
+        _warn_once(("billing", name, key),
+                   f"[AI] ❌ {name} kaliti {describe_key(key)}: bu Google loyihasida (project) BEPUL tarif yo'q — "
+                   f"Google faqat pullik tarifga (billing) ruxsat beryapti. Shu loyihada yangi kalit ochish yordam "
+                   f"bermaydi. Boshqa xizmatlar (Cerebras/Groq/OpenRouter) ishlatiladi.")
     elif res.status_code in (401, 403) or "api key not valid" in low or "invalid api key" in low or "api_key_invalid" in low:
         _set_cooldown((name, key, None), 3600)
         _warn_once(("key", name, key), f"[AI] ❌ {name} kaliti noto'g'ri yoki o'chirilgan: {describe_key(key)} ({res.status_code}). "
