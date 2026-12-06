@@ -74,6 +74,13 @@ MEDIA_REFRESH_SEC = 600          # Postlar ro'yxati har 10 daqiqada yangilanadi
 COMMENT_PAGES = 3                # Har bir postdan nechta izoh sahifasi o'qiladi
 MAX_REPLIES_PER_CYCLE = 16       # Bir aylanishda maksimum javoblar (spam-blokdan himoya)
 MAX_REPLIES_PER_HOUR = 120       # Bir akkaunt uchun soatiga maksimum javob
+
+# Salbiy izohlar: SHIKOYAT — javob yozilmaydi, log'ga yoziladi (o'zingiz javob berasiz).
+# HAQORAT (so'kinish/haqorat/spam) — javob yozilmaydi; o'chirish yoqilgan bo'lsa o'chiriladi.
+# O'chirishni dashboard'dagi "Haqoratli izohlarni o'chirish" tugmasi yoqadi (har bir akkaunt uchun alohida).
+DELETE_INSULT_COMMENTS = False   # dashboard'da sozlanmagan akkauntlar uchun standart qiymat
+MAX_DELETES_PER_HOUR = 30        # Bir akkaunt soatiga ko'pi bilan nechta izoh o'chiradi
+NEGATIVE_LOG_FILE = "salbiy_izohlar.log"
 ACTION_DELAY = (2, 5)            # Har bir javobdan keyingi pauza
 DB_MAX_IDS = 20000               # Bazada saqlanadigan maksimum ID lar
 
@@ -444,24 +451,84 @@ def is_emoji_only(text):
     return not re.search(r"\w", text or "")
 
 
+INSULT_EMOJIS = ("🖕",)
+NEGATIVE_EMOJIS = ("👎", "😡", "🤬", "🤮", "💩", "😠", "🤢", "😒", "😤")
+
+KIND_LABELS = {
+    "HAQORAT": ("HAQORAT", "INSULT", "SPAM", "ХАҚОРАТ", "ҲАҚОРАТ"),
+    "SHIKOYAT": ("SHIKOYAT", "COMPLAINT", "NEGATIVE", "ШИКОЯТ"),
+    "ODDIY": ("ODDIY", "NORMAL", "POSITIVE", "ОДДИЙ"),
+}
+
+
+def _detect_kind(label):
+    up = (label or "").upper()
+    for kind, words in KIND_LABELS.items():
+        if any(w in up for w in words):
+            return kind
+    return None
+
+
+def _clean_part(part):
+    part = (part or "").strip().strip('"').strip()
+    return "" if part in ("-", "—", "") else part
+
+
 def get_comment_and_dm_reply(business_info, behavior, user_text):
+    """Izoh turini aniqlaydi va javob tayyorlaydi.
+    Qaytaradi: (tur, izohga_javob, dm_javob). tur: ODDIY / SHIKOYAT / HAQORAT, AI ishlamasa None."""
     if is_emoji_only(user_text):
+        if any(e in user_text for e in INSULT_EMOJIS):
+            return "HAQORAT", None, None
+        if any(e in user_text for e in NEGATIVE_EMOJIS):
+            return "SHIKOYAT", None, None
         dm = "Rahmat! 😊 Savollaringiz bo'lsa, shu yerga yozing 📩" if EMOJI_COMMENT_DM else None
-        return random.choice(EMOJI_COMMENT_REPLIES), dm
+        return "ODDIY", random.choice(EMOJI_COMMENT_REPLIES), dm
+
     system_prompt = (
-        f"{behavior}\nBiznes ma'lumotlari:\n{business_info}\n"
-        "Mijoz izohiga 2 ta qisqa javob tayyorla va ularni ||| bilan ajrat (1-izoh uchun, 2-DM uchun)."
+        f"{behavior}\nBiznes ma'lumotlari:\n{business_info}\n\n"
+        "Avval mijoz izohining turini aniqla:\n"
+        "ODDIY — savol, maqtov, qiziqish yoki betaraf izoh.\n"
+        "SHIKOYAT — norozilik, tanqid yoki shikoyat (masalan: qimmat, sifati yomon, kech keldi), lekin haqoratsiz.\n"
+        "HAQORAT — so'kinish, haqorat, tahdid, behayo gap, yoki spam/reklama (begona havola, boshqa sahifani reklama qilish).\n\n"
+        "Javobni FAQAT shu formatda yoz, boshqa hech narsa qo'shma:\n"
+        "TUR ||| izohga qisqa javob ||| DM uchun qisqa javob\n"
+        "TUR o'rniga ODDIY, SHIKOYAT yoki HAQORAT yoz. Agar TUR ODDIY bo'lmasa, ikkala javob o'rniga - yoz."
     )
     res = call_ai(system_prompt, f"Mijoz Reels ostiga izoh yozdi: '{user_text}'")
-    if res and "|||" in res:
-        parts = res.split("|||")
-        comment_part, dm_part = parts[0].strip(), parts[1].strip()
-        if comment_part and dm_part:
-            return comment_part, dm_part
-        res = comment_part or dm_part
-    if res:
-        return "Rahmat! 😊 Lichkaga yozdik 📩", res
-    return None, None
+    if not res:
+        return None, None, None
+
+    parts = [p.strip() for p in res.split("|||")]
+    kind = _detect_kind(parts[0]) if len(parts) >= 2 else None
+    if kind in ("SHIKOYAT", "HAQORAT"):
+        return kind, None, None
+    if kind == "ODDIY":
+        parts = parts[1:]
+    # Tur aniqlanmasa — eski format sifatida qabul qilamiz (izoh ||| DM)
+    comment_part = _clean_part(parts[0]) if parts else ""
+    dm_part = _clean_part(parts[1]) if len(parts) > 1 else ""
+    if comment_part and dm_part:
+        return "ODDIY", comment_part, dm_part
+    reply = comment_part or dm_part
+    if not reply or _detect_kind(reply) and len(reply) < 15:
+        return None, None, None
+    return "ODDIY", "Rahmat! 😊 Lichkaga yozdik 📩", reply
+
+
+neg_log_lock = threading.Lock()
+
+
+def log_negative_comment(account, kind, action, commenter, text, media):
+    """Salbiy izohlarni faylga yozadi — nima o'chirilgani / qaysi shikoyatga javob kerakligini ko'rish uchun."""
+    link = f"https://www.instagram.com/p/{media['code']}/" if media.get("code") else f"media {media.get('pk')}"
+    line = (f"{datetime.now().strftime('%d.%m.%Y %H:%M:%S')} | @{account} | {kind} | {action} | "
+            f"@{commenter}: {' '.join(text.split())} | {link}\n")
+    try:
+        with neg_log_lock, open(NEGATIVE_LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line)
+    except Exception as e:
+        print(f"[{account}] ⚠️ {NEGATIVE_LOG_FILE} ga yozib bo'lmadi: {e}")
 
 
 # 3. AKKAUNTGA KIRISH
@@ -684,7 +751,8 @@ def fetch_recent_medias(cl, my_user_id):
     items = result.get("items") or []
     items = [i for i in items if i.get("pk") and not i.get("comments_disabled")]
     items.sort(key=lambda i: i.get("taken_at", 0), reverse=True)
-    return [{"pk": str(i["pk"]), "id": str(i.get("id") or i["pk"])} for i in items[:MEDIA_TO_WATCH]]
+    return [{"pk": str(i["pk"]), "id": str(i.get("id") or i["pk"]), "code": i.get("code") or ""}
+            for i in items[:MEDIA_TO_WATCH]]
 
 
 def fetch_comments(cl, media_pk):
@@ -761,6 +829,13 @@ def run_bot_for_account(acc):
         return time.time() - COMMENT_MAX_AGE_HOURS * 3600 if COMMENT_MAX_AGE_HOURS > 0 else bot_start_ts
 
     sent_times = deque()  # soatlik limit uchun
+    deleted_times = deque()  # soatlik o'chirish limiti uchun
+
+    def can_delete():
+        now = time.time()
+        while deleted_times and now - deleted_times[0] > 3600:
+            deleted_times.popleft()
+        return len(deleted_times) < MAX_DELETES_PER_HOUR
 
     def can_reply(replies_this_cycle):
         now = time.time()
@@ -794,6 +869,7 @@ def run_bot_for_account(acc):
             automation = cfg.get("automation") or {}
             auto_dm = automation.get("auto_dm", True)
             auto_comment = automation.get("auto_comment", True)
+            auto_delete = automation.get("auto_delete_insults", DELETE_INSULT_COMMENTS)
             replies_this_cycle = 0
 
             if not can_reply(0) and time.time() - hour_limit_warned > 600:
@@ -929,11 +1005,40 @@ def run_bot_for_account(acc):
 
                         print(f"[{username}] 💬 Yangi izoh | {fmt_time(_c_time(comment))} da yozilgan | "
                               f"@{commenter_name}: {text}")
-                        comment_reply, dm_reply = get_comment_and_dm_reply(business_info, behavior, text)
-                        if not comment_reply:
+                        kind, comment_reply, dm_reply = get_comment_and_dm_reply(business_info, behavior, text)
+                        if kind is None:
                             print(f"[{username}] ⚠️ AI javob bermadi, keyingi aylanishda qayta urinadi.")
                             if not ai_available():
                                 break
+                            continue
+
+                        if kind == "SHIKOYAT":
+                            print(f"[{username}] ⚠️ SHIKOYAT — javob yozilmadi, o'zingiz javob bering: "
+                                  f"@{commenter_name}: {text}")
+                            log_negative_comment(username, kind, "javobsiz qoldirildi", commenter_name, text, media)
+                            mark_replied("comments", comment_id)
+                            continue
+
+                        if kind == "HAQORAT":
+                            action = "javobsiz qoldirildi (o'chirish o'chiq)"
+                            if auto_delete and can_delete():
+                                try:
+                                    cl.comment_bulk_delete(media["id"], [int(comment_id)])
+                                    deleted_times.append(time.time())
+                                    action = "O'CHIRILDI"
+                                    print(f"[{username}] 🗑 HAQORAT/SPAM o'chirildi: @{commenter_name}: {text}")
+                                    time.sleep(random.uniform(*ACTION_DELAY))
+                                except IG_FATAL_ERRORS:
+                                    raise
+                                except Exception as de:
+                                    action = f"o'chirib bo'lmadi ({de})"
+                                    print(f"[{username}] ❌ Izohni o'chirishda xato: {de}")
+                            elif auto_delete:
+                                action = f"javobsiz qoldirildi (soatlik o'chirish limiti {MAX_DELETES_PER_HOUR} tugagan)"
+                            if action != "O'CHIRILDI":
+                                print(f"[{username}] 🚫 HAQORAT/SPAM — {action}: @{commenter_name}: {text}")
+                            log_negative_comment(username, kind, action, commenter_name, text, media)
+                            mark_replied("comments", comment_id)
                             continue
 
                         try:

@@ -157,6 +157,18 @@
                                 <div class="dot absolute left-1 top-1 bg-white w-6 h-6 rounded-full transition-transform" :class="currentAccount.automation.auto_comment ? 'transform translate-x-6' : ''"></div>
                             </label>
                         </div>
+
+                        <div class="glass p-6 rounded-2xl flex items-center justify-between">
+                            <div>
+                                <h4 class="font-bold text-lg flex items-center gap-2"><i class="fa-regular fa-trash-can text-red-400"></i> Haqoratli izohlarni o'chirish</h4>
+                                <p class="text-sm text-gray-400">So'kinish, haqorat va spam izohlar avtomatik o'chiriladi. Shikoyatlar o'chirilmaydi — ularga javob yozilmaydi va salbiy_izohlar.log ga yoziladi.</p>
+                            </div>
+                            <label class="flex items-center cursor-pointer relative">
+                                <input type="checkbox" x-model="currentAccount.automation.auto_delete_insults" class="sr-only">
+                                <div class="w-14 h-8 bg-gray-700 rounded-full transition-colors" :class="currentAccount.automation.auto_delete_insults ? 'bg-red-600' : ''"></div>
+                                <div class="dot absolute left-1 top-1 bg-white w-6 h-6 rounded-full transition-transform" :class="currentAccount.automation.auto_delete_insults ? 'transform translate-x-6' : ''"></div>
+                            </label>
+                        </div>
                     </div>
                 </div>
 
@@ -257,7 +269,8 @@
                                 knowledge: acc.knowledge,
                                 behavior: acc.behavior,
                                 auto_dm: acc.automation.auto_dm,
-                                auto_comment: acc.automation.auto_comment
+                                auto_comment: acc.automation.auto_comment,
+                                auto_delete_insults: !!acc.automation.auto_delete_insults
                             })
                         });
                         btn.innerHTML = '<i class="fa-solid fa-check"></i> Saqlandi';

@@ -24,6 +24,7 @@ def index():
         if 'knowledge' not in acc: acc['knowledge'] = acc.get('business_info', '')
         if 'behavior' not in acc: acc['behavior'] = "Sen juda xushmuomala yordamchisan. Mijoz qaysi tilda yozsa, o'sha tilda javob qaytar (asosan O'zbek tilida). Qisqa, lo'nda va kamida 2 ta emoji ishlat."
         if 'automation' not in acc: acc['automation'] = {'auto_dm': True, 'auto_comment': True}
+        acc['automation'].setdefault('auto_delete_insults', False)
         if 'stats' not in acc: acc['stats'] = {'dms': 142, 'comments': 89, 'positive': 75, 'negative': 5, 'faq': ["Manzil qayerda?", "Narxi qancha?"]}
     save_accounts(accounts)
     return render_template('index.html', accounts=accounts)
@@ -39,7 +40,7 @@ def add_account():
             "password": password.strip(),
             "knowledge": "",
             "behavior": "Sen juda xushmuomala yordamchisan. Mijoz qaysi tilda yozsa, o'sha tilda javob qaytar (asosan O'zbek tilida). Qisqa, lo'nda va kamida 2 ta emoji ishlat.",
-            "automation": {"auto_dm": True, "auto_comment": True},
+            "automation": {"auto_dm": True, "auto_comment": True, "auto_delete_insults": False},
             "stats": {"dms": 0, "comments": 0, "positive": 0, "negative": 0, "faq": []}
         })
         save_accounts(accounts)
@@ -55,6 +56,7 @@ def update_account(username):
             if 'behavior' in data: acc['behavior'] = data['behavior']
             if 'auto_dm' in data: acc['automation']['auto_dm'] = data['auto_dm']
             if 'auto_comment' in data: acc['automation']['auto_comment'] = data['auto_comment']
+            if 'auto_delete_insults' in data: acc['automation']['auto_delete_insults'] = data['auto_delete_insults']
             break
     save_accounts(accounts)
     return jsonify({"status": "success"})
