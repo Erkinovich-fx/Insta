@@ -77,8 +77,7 @@ MAX_REPLIES_PER_HOUR = 120       # Bir akkaunt uchun soatiga maksimum javob
 
 # Salbiy izohlar: SHIKOYAT — javob yozilmaydi, log'ga yoziladi (o'zingiz javob berasiz).
 # HAQORAT (so'kinish/haqorat/spam) — javob yozilmaydi; o'chirish yoqilgan bo'lsa o'chiriladi.
-# O'chirishni dashboard'dagi "Haqoratli izohlarni o'chirish" tugmasi yoqadi (har bir akkaunt uchun alohida).
-DELETE_INSULT_COMMENTS = False   # dashboard'da sozlanmagan akkauntlar uchun standart qiymat
+DELETE_INSULT_COMMENTS = True    # True = haqorat/spam izohlar o'chiriladi, False = faqat javob yozilmaydi
 MAX_DELETES_PER_HOUR = 30        # Bir akkaunt soatiga ko'pi bilan nechta izoh o'chiradi
 NEGATIVE_LOG_FILE = "salbiy_izohlar.log"
 ACTION_DELAY = (2, 5)            # Har bir javobdan keyingi pauza
@@ -853,6 +852,8 @@ def run_bot_for_account(acc):
     hour_limit_warned = 0
 
     print(f"[{username}] 🚀 Bot ishga tushdi! (Asosiy, Umumiy va So'rovlar jildlari kuzatilmoqda...)")
+    delete_state = "YOQILGAN" if DELETE_INSULT_COMMENTS else "O'CHIRILGAN"
+    print(f"[{username}] 🗑 Haqoratli/spam izohlarni o'chirish: {delete_state}")
 
     while True:
         try:
@@ -869,7 +870,7 @@ def run_bot_for_account(acc):
             automation = cfg.get("automation") or {}
             auto_dm = automation.get("auto_dm", True)
             auto_comment = automation.get("auto_comment", True)
-            auto_delete = automation.get("auto_delete_insults", DELETE_INSULT_COMMENTS)
+            auto_delete = DELETE_INSULT_COMMENTS
             replies_this_cycle = 0
 
             if not can_reply(0) and time.time() - hour_limit_warned > 600:
